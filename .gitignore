@@ -1,3 +1,6 @@
 /target
 *.ppm
 *.snap
+
+# Transient agent worktrees created by tooling; never part of the source tree.
+.claude/worktrees/
