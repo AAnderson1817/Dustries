@@ -15,7 +15,7 @@ use crate::ledger::Ledger;
 use crate::world::{ChunkMeta, World, SLEEP_TICKS};
 
 const MAGIC: &[u8; 8] = b"DUSTSNP1";
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SnapshotError {
@@ -109,6 +109,12 @@ pub fn save(w: &World) -> Vec<u8> {
         o.i64(w.ledger.destroyed_of(m as u8));
     }
 
+    o.i32(w.climate_k8);
+    o.u32(w.ambient.len() as u32);
+    for &a in w.ambient.iter() {
+        o.i32(a);
+    }
+
     o.u32(w.chunks.len() as u32);
     for c in w.chunks.iter() {
         o.u8(c.awake as u8);
@@ -171,6 +177,21 @@ pub fn load(bytes: &[u8]) -> Result<World, SnapshotError> {
         led.destroy(m as u8, d);
     }
 
+    let climate = r.i32()?;
+    if !(0..=255).contains(&climate) {
+        return Err(SnapshotError::Corrupt("climate out of range"));
+    }
+    let nambient = r.u32()? as usize;
+    if nambient != world.ambient.len() {
+        return Err(SnapshotError::Corrupt(
+            "ambient field size does not match dimensions",
+        ));
+    }
+    let mut ambient = Vec::with_capacity(nambient);
+    for _ in 0..nambient {
+        ambient.push(r.i32()?);
+    }
+
     let nchunks = r.u32()? as usize;
     if nchunks != world.chunks.len() {
         return Err(SnapshotError::Corrupt(
@@ -212,6 +233,8 @@ pub fn load(bytes: &[u8]) -> Result<World, SnapshotError> {
     let expect = r.u64()?;
 
     world.cells = cells;
+    world.climate_k8 = climate;
+    world.ambient = ambient;
     world.chunks = chunks;
     world.initial = initial;
     world.ledger = led;

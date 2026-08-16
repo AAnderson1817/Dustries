@@ -60,7 +60,7 @@ impl Hasher {
 /// Version tag for the hash *definition*. Bump it when the covered set
 /// changes, so stale golden values fail loudly instead of comparing equal by
 /// accident.
-pub const HASH_VERSION: u32 = 1;
+pub const HASH_VERSION: u32 = 2;
 
 pub fn world_hash(w: &World) -> u64 {
     let mut h = Hasher::new();
@@ -72,6 +72,11 @@ pub fn world_hash(w: &World) -> u64 {
 
     for &c in w.cells.iter() {
         h.u32(c);
+    }
+
+    h.u32(w.climate_k8 as u32);
+    for &a in w.ambient.iter() {
+        h.u32(a as u32);
     }
 
     for c in w.chunks.iter() {

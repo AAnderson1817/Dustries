@@ -65,6 +65,7 @@ pub mod stream {
     pub const GAS_JITTER: u32 = 6;
     pub const REACTION: u32 = 7;
     pub const VARIANT: u32 = 8;
+    pub const HEAT_RELAX: u32 = 9;
 }
 
 #[cfg(test)]

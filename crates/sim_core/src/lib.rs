@@ -24,6 +24,7 @@
 
 pub mod cell;
 pub mod hash;
+pub mod heat;
 pub mod ledger;
 pub mod material;
 pub mod movement;

@@ -4,6 +4,7 @@
 //! exercise byte-identical worlds. Every scenario seals its conservation
 //! baseline before returning, so setup writes are never mistaken for leaks.
 
+use crate::heat;
 use crate::material::{self, MatId};
 use crate::world::World;
 
@@ -19,6 +20,9 @@ pub enum Scene {
     Static,
     /// A lava pool under a water drip: reactions and steam.
     Steamworks,
+    /// Ice on a shelf above a lava trough, in a cold room: the whole phase
+    /// chain, ice -> water -> steam -> condensate, driven only by temperature.
+    Icebox,
 }
 
 impl Scene {
@@ -29,6 +33,7 @@ impl Scene {
             "dam_break" => Scene::DamBreak,
             "static" => Scene::Static,
             "steamworks" => Scene::Steamworks,
+            "icebox" => Scene::Icebox,
             _ => return None,
         })
     }
@@ -40,6 +45,7 @@ impl Scene {
             Scene::DamBreak => "dam_break",
             Scene::Static => "static",
             Scene::Steamworks => "steamworks",
+            Scene::Icebox => "icebox",
         }
     }
 
@@ -49,6 +55,7 @@ impl Scene {
         Scene::DamBreak,
         Scene::Static,
         Scene::Steamworks,
+        Scene::Icebox,
     ];
 }
 
@@ -69,6 +76,7 @@ pub fn build(scene: Scene, w: i32, h: i32, seed: u32) -> World {
         Scene::DamBreak => dam_break(&mut world),
         Scene::Static => static_world(&mut world),
         Scene::Steamworks => steamworks(&mut world),
+        Scene::Icebox => icebox(&mut world),
     }
     world.seal_baseline();
     world.wake_all();
@@ -163,6 +171,29 @@ fn steamworks(w: &mut World) {
     // A sand bank beside the pool, and water above: both reactions fire.
     w.fill_rect(4, floor_y - 24, w.w / 6, 24, material::SAND);
     w.fill_rect(w.w / 2 - 4, 6, 8, 20, material::WATER);
+}
+
+/// Ice above heat, in a cold room.
+///
+/// Order matters here: the ambient field is chilled *before* the ice is
+/// placed, because new matter is stamped with the temperature of the air it
+/// arrives in. Place the ice first and it spawns at room temperature and
+/// immediately melts.
+fn icebox(w: &mut World) {
+    frame(w);
+    let floor_y = w.h - 8;
+    w.fill_rect(1, floor_y, w.w - 2, 1, material::STONE);
+
+    let trough_x = w.w / 6;
+    let trough_w = w.w * 2 / 3;
+    w.fill_rect(trough_x, floor_y - 3, trough_w, 3, material::LAVA);
+
+    let shelf_y = floor_y - 44;
+    w.fill_rect(trough_x, shelf_y, trough_w, 1, material::STONE);
+
+    // Chill everything above the trough, then fill the shelf with ice.
+    heat::set_ambient_k(w, 0, 0, w.w - 1, shelf_y, 248);
+    w.fill_rect(trough_x + 2, shelf_y - 24, trough_w - 4, 24, material::ICE);
 }
 
 /// Remove a scenario's shelf, if it has one. Returns the number of cells

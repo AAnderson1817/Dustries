@@ -12,6 +12,7 @@
 //! future parallel implementation has to reproduce.
 
 use crate::cell::{self, Cell, CELL_AIR};
+use crate::heat;
 use crate::ledger::Ledger;
 use crate::material::{self, Class, MatId, MAX_MOVE};
 
@@ -52,6 +53,13 @@ pub struct World {
     pub cw: i32,
     pub chh: i32,
     pub chunks: Vec<ChunkMeta>,
+
+    /// Coarse temperature field, one value per 8x8 block. See `heat`.
+    pub ambient: Vec<i32>,
+    pub heat_grid: heat::Grid,
+    /// Surface temperature the air returns to, in K8 units. See `heat`.
+    pub climate_k8: i32,
+    pub(crate) heat_scratch: Option<Vec<i32>>,
 
     counts: [i64; 256],
     pub ledger: Ledger,
@@ -94,6 +102,10 @@ impl World {
                 };
                 (cw * chh) as usize
             ],
+            ambient: heat::initial_field(heat::Grid::for_world(w, h), heat::BASE_K8),
+            heat_grid: heat::Grid::for_world(w, h),
+            climate_k8: heat::BASE_K8,
+            heat_scratch: None,
             counts,
             ledger: Ledger::new(),
             initial: counts,
@@ -189,7 +201,12 @@ impl World {
             self.ledger.transform(from, m);
         }
         let v = crate::rng::keyed(self.seed, x, y, self.tick, crate::rng::stream::VARIANT) & 0xF;
-        self.cells[i] = cell::with_variant(cell::with_mat(CELL_AIR, m), v);
+        // New matter arrives at the temperature of the air around it. Leaving
+        // it at zero would put every placed cell at 0 K and freeze the world.
+        let t = (self.ambient[self.heat_grid.index(x, y)] >> heat::AMB_SHIFT).clamp(0, 255) as u32;
+        let base = cell::with_variant(cell::with_mat(CELL_AIR, m), v);
+        let pinned = material::info(m).pinned;
+        self.cells[i] = cell::with_temp(base, if pinned != 0 { pinned as u32 } else { t });
         self.wake_around(x, y);
     }
 
@@ -259,6 +276,17 @@ impl World {
         for i in 0..self.chunks.len() {
             self.wake_now(i, eligible);
         }
+    }
+
+    /// Record thermal work. A cell whose temperature is still moving is doing
+    /// something, so its chunk must not sleep — otherwise sleeping would be
+    /// observable, and heat would stop propagating into settled matter.
+    /// Unlike a move this does not wake neighbours: heat crosses chunk
+    /// boundaries through the ambient field, which raises its own wakes.
+    #[inline(always)]
+    pub(crate) fn note_thermal(&mut self, x: i32, y: i32) {
+        let ci = self.chunk_index(x, y);
+        self.chunks[ci].active += 1;
     }
 
     #[inline(always)]
@@ -405,6 +433,14 @@ impl World {
         self.scratch_cols = cols;
         self.in_sweep = false;
 
+        // Coarse temperature transport, on its own slower cadence. Runs after
+        // the sweep so the wakes it raises land on the next tick, and over the
+        // whole field including sleeping regions — heat has to be able to
+        // propagate into an area that is not otherwise being visited.
+        if self.tick % heat::HEAT_SUBSTEP == 0 {
+            heat::coarse_step(self);
+        }
+
         // Sleep decision, after all activity for the tick is known.
         let mut awake = 0;
         for c in self.chunks.iter_mut() {
@@ -437,24 +473,23 @@ impl World {
         }
         self.stats.examined += 1;
 
-        if crate::reaction::try_react(self, x, y, m) {
-            return;
-        }
-
-        match material::class_of(m) {
-            Class::Powder => crate::movement::step_powder(self, x, y, m),
-            Class::Liquid => crate::movement::step_liquid(self, x, y, m),
-            Class::Gas => crate::movement::step_gas(self, x, y, m),
-            _ => {}
+        // Temperature first: it is fused into this visit rather than given a
+        // pass of its own. A phase change consumes the turn, as a reaction does.
+        let changed_phase = heat::cell_step(self, x, y, m);
+        if !changed_phase && !crate::reaction::try_react(self, x, y, m) {
+            match material::class_of(m) {
+                Class::Powder => crate::movement::step_powder(self, x, y, m),
+                Class::Liquid => crate::movement::step_liquid(self, x, y, m),
+                Class::Gas => crate::movement::step_gas(self, x, y, m),
+                _ => {}
+            }
         }
 
         // Stamp even when nothing happened: a static or stuck cell has spent
         // its turn, which is what makes "displaced occupants don't also move"
         // true without a second bookkeeping structure.
-        if self.in_bounds(x, y) {
-            let i = self.idx(x, y);
-            self.cells[i] = cell::with_parity(self.cells[i], p);
-        }
+        let i = self.idx(x, y);
+        self.cells[i] = cell::with_parity(self.cells[i], p);
     }
 
     pub fn run(&mut self, ticks: u64) {

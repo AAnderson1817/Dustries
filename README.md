@@ -3,14 +3,16 @@
 A deterministic cellular-material simulator in Rust. Falling powders, liquids,
 gases, density separation, and contact reactions on a chunked, sleeping grid.
 
-This is **Stage 1** of a staged build toward a pixel-physics sandbox with a
+This is **Stage 2** of a staged build toward a pixel-physics sandbox with a
 full water cycle. The design it implements is documented in
 [`SANDUSTRY-TECHNICAL-SPEC.md`](SANDUSTRY-TECHNICAL-SPEC.md).
 
 ```bash
-cargo test --workspace                     # 41 tests
+cargo test --workspace                     # 55 tests
 cargo run --release -p sim_app -- verify   # invariant gate across all scenes
 cargo run --release -p sim_app -- bench    # timing suite
+
+cargo run --release -p sim_app -- dump icebox --ticks 900 --heat --out t.ppm
 
 # Live viewer (needs a display; paint with the mouse)
 cargo run --release -p sim_app --features window -- run strata
@@ -25,11 +27,14 @@ cargo run --release -p sim_app --features window -- run strata
 | **Gases** | rise against local density, pool under ceilings, condense when trapped |
 | **Density** | displacement is stochastic in the density gap — gold plummets, sand sinks, oil floats, ice would float |
 | **Reactions** | `sand + water → 2 wet sand` (declared duplication) and `water + lava → steam` (catalytic) |
+| **Temperature** | per-cell heat coupled to a coarse ambient field; conduction, a geothermal gradient, and a world climate the air returns to |
+| **Phase change** | ice ⇄ water ⇄ steam, with latent heat and a hysteresis gap, so melting chills the room and nothing flickers at a threshold |
 | **Chunks** | 64×64 with wake propagation and sleeping; a settled world costs nothing |
 | **Persistence** | canonical versioned snapshots; load-and-continue is bit-identical to never stopping |
 
-Not yet built: temperature, the water cycle, destructible-terrain islands,
-machines, worldgen, multithreading. See *Roadmap*.
+Not yet built: the water cycle (evaporation, humidity, clouds, rain,
+infiltration), destructible-terrain islands, machines, worldgen,
+multithreading. See *Roadmap*.
 
 ## The five decisions that shape everything
 
@@ -75,20 +80,27 @@ Two are worth calling out:
 * `no_systematic_left_or_right_drift` averages pile centroids over 12 seeds. A
   biased tie-break or a sweep-direction leak shows up as a consistent lean.
 
+That first test also constrains the heat model: because temperature relaxation
+happens during a cell's visit, a chunk may only sleep once its cells have
+equilibrated. Thermal work counts as activity, and the coarse field wakes a
+chunk whenever the temperature a cell could actually read changes.
+
 ## Measured
 
 Release build, Xeon @ 2.10 GHz, single-threaded, microseconds per tick.
 
 | scene | size | median | p95 | worst |
 |---|---|---|---|---|
-| static (settled) | 512² | 0 | 0 | 0 |
-| sand_column | 512² | 530 | 588 | 1727 |
-| strata | 512² | 638 | 762 | 2099 |
-| dam_break | 512² | 1295 | 1621 | 2690 |
+| static (settled) | 512² | 0 | 19 | 36 |
+| sand_column | 512² | 587 | 685 | 1240 |
+| strata | 512² | 689 | 784 | 1452 |
+| dam_break | 512² | 1393 | 1779 | 3405 |
 
 A 60 Hz tick budget is 16 667 µs, so the heaviest scene uses about 8% of it.
-Settled worlds cost literally nothing — the static scenes sleep at tick 31 and
-report zero examined cells thereafter.
+Settled worlds still cost essentially nothing — the static scenes sleep at tick
+31 and examine zero cells thereafter. Temperature added roughly 8% to the
+active scenes: the coarse field is 1/64 the cells and steps every fourth tick,
+so nearly all of that is the per-cell relaxation fused into the sweep.
 
 ## Roadmap
 
@@ -100,8 +112,8 @@ throwaway code.
 | Stage | Scope |
 |---|---|
 | 1 ✅ | Substrate, powders, liquids, gases, density, chunks, sleeping, snapshots |
-| 2 | Temperature: per-cell field + coarse ambient grid, phase changes, latent heat |
-| 3 | Water cycle: evaporation → cloud → rain → infiltration → aquifer, closed-mass |
+| 2 ✅ | Temperature: per-cell field + coarse ambient grid, phase changes, latent heat, climate |
+| 3 | Water cycle: evaporation → humidity → cloud → rain → infiltration → aquifer, closed-mass |
 | 4 | Destructible terrain: connectivity islands, undermined structures fall |
 | 5 | Multithreading, if the profile calls for it — the design above keeps it a scheduler change |
 
@@ -113,6 +125,7 @@ crates/sim_core/     the kernel — no dependencies, no I/O, no rendering
   material.rs        registry: density, repose, viscosity, palette
   rng.rs             keyed stateless randomness
   ledger.rs          reducible mass accounting
+  heat.rs            per-cell temperature, coarse ambient field, phase change
   world.rs           storage, chunks, sleeping, the tick
   movement.rs        powder / liquid / gas rules
   reaction.rs        contact reactions

@@ -28,6 +28,7 @@ struct Args {
     height: i32,
     out: Option<String>,
     json: bool,
+    heat: bool,
 }
 
 fn usage() -> ! {
@@ -52,6 +53,7 @@ OPTIONS:
   --size W H    world dimensions (default {DEFAULT_W}x{DEFAULT_H})
   --out PATH    output file
   --json        machine-readable output
+  --heat        render the temperature field instead of materials
 ",
         Scene::ALL
             .iter()
@@ -76,6 +78,7 @@ fn parse() -> Args {
         height: DEFAULT_H,
         out: None,
         json: false,
+        heat: false,
     };
     let mut i = 1;
     while i < argv.len() {
@@ -110,6 +113,7 @@ fn parse() -> Args {
                 a.out = argv.get(i).cloned();
             }
             "--json" => a.json = true,
+            "--heat" => a.heat = true,
             s if !s.starts_with("--") => {
                 a.scene = Scene::parse(s).unwrap_or_else(|| {
                     eprintln!("unknown scene: {s}");
@@ -377,7 +381,12 @@ fn cmd_dump(a: &Args) -> i32 {
     scene::release(a.scene, &mut w);
     w.run(a.ticks);
     let path = a.out.clone().unwrap_or_else(|| "frame.ppm".into());
-    match std::fs::write(&path, render::to_ppm(&w)) {
+    let img = if a.heat {
+        render::to_ppm_heat(&w)
+    } else {
+        render::to_ppm(&w)
+    };
+    match std::fs::write(&path, img) {
         Ok(()) => {
             println!(
                 "{path}: {}x{} at tick {} ({} awake chunks)",

@@ -72,6 +72,21 @@ pub struct Material {
     /// Base colour, plus how far per-cell variant jitter may shift it.
     pub color: [u8; 3],
     pub jitter: u8,
+
+    // ---- thermal ----
+    /// Fraction (over 256) of the gap to ambient this material closes per
+    /// tick. Zero means the material ignores temperature entirely.
+    pub conductivity: u32,
+    /// Temperature at or above which this becomes `hot_to`, in K8 units
+    /// (kelvin / 8). Zero means no transition on heating.
+    pub hot_point: u8,
+    pub hot_to: MatId,
+    /// Temperature at or below which this becomes `cold_to`, in K8 units.
+    /// Zero means no transition on cooling.
+    pub cold_point: u8,
+    pub cold_to: MatId,
+    /// Non-zero makes the material a heat source held at this K8 temperature.
+    pub pinned: u8,
 }
 
 pub const SLIP_DEN: u32 = 16;
@@ -89,6 +104,12 @@ impl Material {
             viscosity: 0,
             color: [255, 0, 255],
             jitter: 0,
+            conductivity: 80,
+            hot_point: 0,
+            hot_to: AIR,
+            cold_point: 0,
+            cold_to: AIR,
+            pinned: 0,
         }
     }
 
@@ -121,6 +142,12 @@ const fn build() -> [Material; 256] {
         viscosity: 0,
         color: [14, 16, 24],
         jitter: 0,
+        conductivity: 0,
+        hot_point: 0,
+        hot_to: AIR,
+        cold_point: 0,
+        cold_to: AIR,
+        pinned: 0,
     };
     t[BEDROCK as usize] = Material {
         name: "bedrock",
@@ -132,6 +159,12 @@ const fn build() -> [Material; 256] {
         viscosity: 0,
         color: [38, 36, 42],
         jitter: 6,
+        conductivity: 80,
+        hot_point: 0,
+        hot_to: AIR,
+        cold_point: 0,
+        cold_to: AIR,
+        pinned: 0,
     };
     t[STONE as usize] = Material {
         name: "stone",
@@ -143,6 +176,12 @@ const fn build() -> [Material; 256] {
         viscosity: 0,
         color: [92, 90, 98],
         jitter: 10,
+        conductivity: 120,
+        hot_point: 0,
+        hot_to: AIR,
+        cold_point: 0,
+        cold_to: AIR,
+        pinned: 0,
     };
     t[SAND as usize] = Material {
         name: "sand",
@@ -154,6 +193,12 @@ const fn build() -> [Material; 256] {
         viscosity: 0,
         color: [201, 172, 96],
         jitter: 18,
+        conductivity: 60,
+        hot_point: 0,
+        hot_to: AIR,
+        cold_point: 0,
+        cold_to: AIR,
+        pinned: 0,
     };
     t[WET_SAND as usize] = Material {
         name: "wet_sand",
@@ -166,6 +211,12 @@ const fn build() -> [Material; 256] {
         viscosity: 0,
         color: [138, 114, 68],
         jitter: 12,
+        conductivity: 90,
+        hot_point: 0,
+        hot_to: AIR,
+        cold_point: 0,
+        cold_to: AIR,
+        pinned: 0,
     };
     t[GRAVEL as usize] = Material {
         name: "gravel",
@@ -177,6 +228,12 @@ const fn build() -> [Material; 256] {
         viscosity: 0,
         color: [124, 118, 110],
         jitter: 16,
+        conductivity: 80,
+        hot_point: 0,
+        hot_to: AIR,
+        cold_point: 0,
+        cold_to: AIR,
+        pinned: 0,
     };
     t[GOLD_DUST as usize] = Material {
         name: "gold_dust",
@@ -188,6 +245,12 @@ const fn build() -> [Material; 256] {
         viscosity: 0,
         color: [222, 176, 52],
         jitter: 14,
+        conductivity: 200,
+        hot_point: 0,
+        hot_to: AIR,
+        cold_point: 0,
+        cold_to: AIR,
+        pinned: 0,
     };
     t[WATER as usize] = Material {
         name: "water",
@@ -199,6 +262,12 @@ const fn build() -> [Material; 256] {
         viscosity: 0,
         color: [58, 108, 196],
         jitter: 10,
+        conductivity: 100,
+        hot_point: 47,
+        hot_to: STEAM,
+        cold_point: 33,
+        cold_to: ICE,
+        pinned: 0,
     };
     t[OIL as usize] = Material {
         name: "oil",
@@ -210,6 +279,12 @@ const fn build() -> [Material; 256] {
         viscosity: 4,
         color: [72, 60, 44],
         jitter: 8,
+        conductivity: 50,
+        hot_point: 0,
+        hot_to: AIR,
+        cold_point: 0,
+        cold_to: AIR,
+        pinned: 0,
     };
     t[LAVA as usize] = Material {
         name: "lava",
@@ -221,6 +296,12 @@ const fn build() -> [Material; 256] {
         viscosity: 14,
         color: [222, 96, 34],
         jitter: 16,
+        conductivity: 200,
+        hot_point: 0,
+        hot_to: AIR,
+        cold_point: 0,
+        cold_to: AIR,
+        pinned: 150,
     };
     t[STEAM as usize] = Material {
         name: "steam",
@@ -232,6 +313,14 @@ const fn build() -> [Material; 256] {
         viscosity: 0,
         color: [178, 190, 206],
         jitter: 10,
+        // Gases are poor conductors. This is also the knob that decides how
+        // far a plume travels before it condenses.
+        conductivity: 8,
+        hot_point: 0,
+        hot_to: AIR,
+        cold_point: 40,
+        cold_to: WATER,
+        pinned: 0,
     };
     t[ICE as usize] = Material {
         name: "ice",
@@ -243,6 +332,12 @@ const fn build() -> [Material; 256] {
         viscosity: 0,
         color: [150, 194, 220],
         jitter: 10,
+        conductivity: 90,
+        hot_point: 35,
+        hot_to: WATER,
+        cold_point: 0,
+        cold_to: AIR,
+        pinned: 0,
     };
 
     t
