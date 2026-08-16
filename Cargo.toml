@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/sim_core", "crates/sim_app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+
+# Benchmarks and soak runs are meaningless under a debug profile; this makes
+# `cargo run` usable for eyeballing the sim without waiting on a release build.
+[profile.dev]
+opt-level = 2

@@ -1,0 +1,10 @@
+[package]
+name = "sim_core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Deterministic cellular-material simulation kernel. No dependencies, no I/O, no rendering."
+
+# Intentionally empty. The kernel must stay portable and trivially testable;
+# anything that needs a window, a filesystem, or a thread pool lives above it.
+[dependencies]

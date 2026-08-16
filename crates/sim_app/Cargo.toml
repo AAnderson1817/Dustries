@@ -1,0 +1,20 @@
+[package]
+name = "sim_app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "CLI and viewer for the sim_core kernel."
+
+[[bin]]
+name = "sim"
+path = "src/main.rs"
+
+[dependencies]
+sim_core = { path = "../sim_core" }
+# Optional so that `verify` and `bench` build and run on a headless box with
+# no display libraries present. The kernel never depends on this.
+minifb = { version = "0.28", optional = true }
+
+[features]
+default = []
+window = ["dep:minifb"]
