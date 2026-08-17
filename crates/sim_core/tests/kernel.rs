@@ -662,3 +662,44 @@ fn a_resumed_world_matches_the_control_whatever_tick_it_was_saved_on() {
     }
     assert!(diverged.is_empty(), "resume diverged at: {diverged:?}");
 }
+
+#[test]
+fn gas_rises_at_the_rate_its_gate_specifies() {
+    // The rise gate (6/16 per tick) is what makes gas climb slower than
+    // matter falls. Giving `flow_chain` an upward escape probe to stop gases
+    // sinking silently bypassed it: a gas that lost the roll rose through the
+    // ceiling-crawl instead, so every gas rose every tick. The gate now covers
+    // both paths.
+    //
+    // Binomial: n=80, p=6/16 gives mean 30, sigma 4.33; this band is 4 sigma.
+    let mut w = boxed_world(16, 96);
+    sim_core::heat::set_climate_k(&mut w, 400);
+    w.set_cell(8, 90, material::STEAM);
+    w.seal_baseline();
+    w.wake_all();
+
+    let find = |w: &World| {
+        for y in 0..w.h {
+            for x in 0..w.w {
+                if w.mat_at(x, y) == material::STEAM {
+                    return (x, y);
+                }
+            }
+        }
+        (-1, -1)
+    };
+    let (_, mut py) = find(&w);
+    let mut rose = 0;
+    for _ in 0..80 {
+        w.step();
+        let (_, ny) = find(&w);
+        if ny < py {
+            rose += 1;
+        }
+        py = ny;
+    }
+    assert!(
+        (13..=47).contains(&rose),
+        "gas rose on {rose}/80 ticks; the 6/16 gate predicts ~30"
+    );
+}

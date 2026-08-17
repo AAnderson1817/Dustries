@@ -66,6 +66,10 @@ fn fall_chain(w: &mut World, x: i32, y: i32, vel: u32) -> Option<i32> {
 /// for a liquid, up for a gas. It must match the class — a gas handed +1 here
 /// crawls along a ceiling by *falling*, which is how gases came to sink.
 ///
+/// Zero disables the escape probe entirely. Gases need that: their rise is
+/// rate-limited by a probability gate, and an unconditional upward probe here
+/// would silently override it — every gas would rise every tick.
+///
 /// Returns the final position, or `None` if it could not move at all.
 fn flow_chain(
     w: &mut World,
@@ -76,14 +80,14 @@ fn flow_chain(
     m: MatId,
     escape_dy: i32,
 ) -> Option<(i32, i32)> {
-    debug_assert!(escape_dy == 1 || escape_dy == -1);
+    debug_assert!((-1..=1).contains(&escape_dy));
     let up = escape_dy < 0;
     let mut cx = x;
     for _ in 0..budget {
         // Preferring the escape keeps streams coherent: water pours into a gap
         // instead of sliding past it and levelling as a sheet, and steam takes
         // a chimney instead of sliding past its opening.
-        if w.try_move(cx, y, cx, y + escape_dy, up) {
+        if escape_dy != 0 && w.try_move(cx, y, cx, y + escape_dy, up) {
             return Some((cx, y + escape_dy));
         }
         if !w.passable_for(cx + d, y, m) || !w.try_move(cx, y, cx + d, y, false) {
@@ -205,7 +209,12 @@ pub fn step_liquid(w: &mut World, x: i32, y: i32, m: MatId) {
 }
 
 pub fn step_gas(w: &mut World, x: i32, y: i32, m: MatId) {
-    if rng::keyed_chance(w.seed, x, y, w.tick, stream::GAS_RISE, P_RISE_NUM, 16) {
+    // The gate is what makes gas rise slower than matter falls. It has to
+    // cover the ceiling-crawl escape probe too, not just the direct step —
+    // otherwise a blocked gas simply rises through the crawl instead and the
+    // gate does nothing at all.
+    let rising = rng::keyed_chance(w.seed, x, y, w.tick, stream::GAS_RISE, P_RISE_NUM, 16);
+    if rising {
         if w.try_move(x, y, x, y - 1, true) {
             return;
         }
@@ -226,12 +235,13 @@ pub fn step_gas(w: &mut World, x: i32, y: i32, m: MatId) {
     // pockets accumulate forever and their chunks never sleep.
     let budget = material::info(m).dispersion as i32;
     if budget > 0 {
+        let escape = if rising { -1 } else { 0 };
         let d = if cell::flow(w.get(x, y)) == 1 { 1 } else { -1 };
-        if let Some((nx, ny)) = flow_chain(w, x, y, d, budget, m, -1) {
+        if let Some((nx, ny)) = flow_chain(w, x, y, d, budget, m, escape) {
             set_flow(w, nx, ny, d);
             return;
         }
-        if let Some((nx, ny)) = flow_chain(w, x, y, -d, budget, m, -1) {
+        if let Some((nx, ny)) = flow_chain(w, x, y, -d, budget, m, escape) {
             set_flow(w, nx, ny, -d);
             return;
         }
