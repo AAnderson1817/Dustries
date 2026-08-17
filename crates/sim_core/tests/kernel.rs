@@ -603,3 +603,62 @@ fn velocity_accumulates_then_clamps() {
         "grain moved {max_step} cells in one tick, exceeding MAX_MOVE"
     );
 }
+
+// ---- regressions ----
+
+#[test]
+fn gases_rise_they_do_not_sink() {
+    // `flow_chain` is shared between liquids and gases. Its opportunistic
+    // vertical step used to be hardcoded downward — correct for a liquid
+    // pouring into a gap, exactly wrong for a gas crawling under a ceiling,
+    // which made every gas in the engine sink. Steam fell 29 cells in 400
+    // ticks and no test noticed.
+    //
+    // The climate is above STEAM's condensation point so nothing converts and
+    // what this measures is purely motion.
+    let mut w = boxed_world(64, 96);
+    sim_core::heat::set_climate_k(&mut w, 400);
+    w.fill_rect(26, 60, 12, 8, material::STEAM);
+    w.seal_baseline();
+    w.wake_all();
+
+    let before = mean_y(&w, material::STEAM);
+    w.run(400);
+    let after = mean_y(&w, material::STEAM);
+    assert!(
+        after < before - 5.0,
+        "steam mean depth went {before:.1} -> {after:.1}; gases are sinking"
+    );
+}
+
+#[test]
+fn a_resumed_world_matches_the_control_whatever_tick_it_was_saved_on() {
+    // The single-save-point version of this test passed for weeks while
+    // resume was genuinely broken: wake requests raised during a sweep sat in
+    // a queue that no snapshot carried, so a world saved on the wrong tick
+    // reloaded with chunks asleep that should have woken. It reproduced on
+    // roughly 1 save point in 250, which one fixed sample will never find.
+    let mut diverged = Vec::new();
+    for sc in [Scene::SandColumn, Scene::Steamworks, Scene::Strata] {
+        for save_at in 1..110u64 {
+            let mut w = scene::build(sc, 96, 96, SEED);
+            w.run(save_at);
+            assert_eq!(
+                w.pending_wake_count(),
+                0,
+                "{} left wake requests queued across the tick boundary at {save_at}",
+                sc.name()
+            );
+
+            let blob = snapshot::save(&w);
+            let mut resumed = snapshot::load(&blob).expect("snapshot should load");
+            let mut control = w;
+            control.run(40);
+            resumed.run(40);
+            if world_hash(&resumed) != world_hash(&control) {
+                diverged.push(format!("{}@{save_at}", sc.name()));
+            }
+        }
+    }
+    assert!(diverged.is_empty(), "resume diverged at: {diverged:?}");
+}

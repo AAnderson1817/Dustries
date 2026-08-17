@@ -8,7 +8,7 @@ full water cycle. The design it implements is documented in
 [`SANDUSTRY-TECHNICAL-SPEC.md`](SANDUSTRY-TECHNICAL-SPEC.md).
 
 ```bash
-cargo test --workspace                     # 55 tests
+cargo test --workspace                     # 57 tests
 cargo run --release -p sim_app -- verify   # invariant gate across all scenes
 cargo run --release -p sim_app -- bench    # timing suite
 

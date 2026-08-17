@@ -60,15 +60,31 @@ fn fall_chain(w: &mut World, x: i32, y: i32, vel: u32) -> Option<i32> {
     }
 }
 
-/// Walk sideways up to `budget` cells, taking any hole that appears.
+/// Walk sideways up to `budget` cells, taking any escape that appears.
+///
+/// `escape_dy` is the direction the fluid would rather go than sideways: down
+/// for a liquid, up for a gas. It must match the class — a gas handed +1 here
+/// crawls along a ceiling by *falling*, which is how gases came to sink.
+///
 /// Returns the final position, or `None` if it could not move at all.
-fn flow_chain(w: &mut World, x: i32, y: i32, d: i32, budget: i32, m: MatId) -> Option<(i32, i32)> {
+fn flow_chain(
+    w: &mut World,
+    x: i32,
+    y: i32,
+    d: i32,
+    budget: i32,
+    m: MatId,
+    escape_dy: i32,
+) -> Option<(i32, i32)> {
+    debug_assert!(escape_dy == 1 || escape_dy == -1);
+    let up = escape_dy < 0;
     let mut cx = x;
     for _ in 0..budget {
-        // Preferring the hole keeps streams coherent: water pours into a gap
-        // instead of sliding past it and levelling as a sheet.
-        if w.try_move(cx, y, cx, y + 1, false) {
-            return Some((cx, y + 1));
+        // Preferring the escape keeps streams coherent: water pours into a gap
+        // instead of sliding past it and levelling as a sheet, and steam takes
+        // a chimney instead of sliding past its opening.
+        if w.try_move(cx, y, cx, y + escape_dy, up) {
+            return Some((cx, y + escape_dy));
         }
         if !w.passable_for(cx + d, y, m) || !w.try_move(cx, y, cx + d, y, false) {
             break;
@@ -173,13 +189,13 @@ pub fn step_liquid(w: &mut World, x: i32, y: i32, m: MatId) {
     }
 
     let d = if cell::flow(w.get(x, y)) == 1 { 1 } else { -1 };
-    if let Some((nx, ny)) = flow_chain(w, x, y, d, budget, m) {
+    if let Some((nx, ny)) = flow_chain(w, x, y, d, budget, m, 1) {
         set_flow(w, nx, ny, d);
         return;
     }
     // Blocked that way: reverse, and record the reversal so the cell keeps a
     // direction rather than re-rolling one next tick.
-    if let Some((nx, ny)) = flow_chain(w, x, y, -d, budget, m) {
+    if let Some((nx, ny)) = flow_chain(w, x, y, -d, budget, m, 1) {
         set_flow(w, nx, ny, -d);
     }
     // Blocked both ways: leave the direction alone. Rewriting it here would
@@ -211,11 +227,11 @@ pub fn step_gas(w: &mut World, x: i32, y: i32, m: MatId) {
     let budget = material::info(m).dispersion as i32;
     if budget > 0 {
         let d = if cell::flow(w.get(x, y)) == 1 { 1 } else { -1 };
-        if let Some((nx, ny)) = flow_chain(w, x, y, d, budget, m) {
+        if let Some((nx, ny)) = flow_chain(w, x, y, d, budget, m, -1) {
             set_flow(w, nx, ny, d);
             return;
         }
-        if let Some((nx, ny)) = flow_chain(w, x, y, -d, budget, m) {
+        if let Some((nx, ny)) = flow_chain(w, x, y, -d, budget, m, -1) {
             set_flow(w, nx, ny, -d);
             return;
         }

@@ -383,14 +383,6 @@ impl World {
             c.active = 0;
         }
 
-        // Apply wakes raised during the previous sweep. Cells become eligible
-        // for *this* tick, so nothing is delayed by the deferral.
-        for i in 0..self.pending_wake.len() {
-            if self.pending_wake[i] {
-                self.pending_wake[i] = false;
-                self.wake_now(i, 1 - p);
-            }
-        }
         self.in_sweep = true;
 
         let ltr = self.tick % 2 == 0;
@@ -442,7 +434,6 @@ impl World {
         }
 
         // Sleep decision, after all activity for the tick is known.
-        let mut awake = 0;
         for c in self.chunks.iter_mut() {
             if c.active > 0 {
                 c.quiet = 0;
@@ -453,11 +444,32 @@ impl World {
                     c.awake = false;
                 }
             }
-            if c.awake {
-                awake += 1;
+        }
+
+        // Apply the wakes raised during the sweep, last, so the tick ends with
+        // this queue empty.
+        //
+        // It has to be drained *here* rather than at the start of the next
+        // tick: a snapshot is taken between ticks, and a queue that is still
+        // full at that moment is authoritative state the format does not
+        // carry — a loaded world would keep those chunks asleep and diverge
+        // from one that never stopped. Draining now leaves nothing to save.
+        // The eligibility stamp is the parity of the tick just finished, which
+        // is exactly what a normally-visited cell carries, so those cells are
+        // eligible on the next tick and the timing is unchanged.
+        let eligible = (self.tick & 1) as u32;
+        for i in 0..self.pending_wake.len() {
+            if self.pending_wake[i] {
+                self.pending_wake[i] = false;
+                self.wake_now(i, eligible);
             }
         }
-        self.stats.awake_chunks = awake;
+
+        self.stats.awake_chunks = self.chunks.iter().filter(|c| c.awake).count() as u32;
+        debug_assert!(
+            !self.pending_wake.iter().any(|&p| p),
+            "pending wakes must not survive a tick boundary"
+        );
     }
 
     #[inline]
@@ -540,6 +552,12 @@ impl World {
             }
         }
         bad
+    }
+
+    /// Wake requests raised during the last sweep and not yet applied. This
+    /// must be zero at every tick boundary — see `step`.
+    pub fn pending_wake_count(&self) -> usize {
+        self.pending_wake.iter().filter(|&&p| p).count()
     }
 
     pub fn awake_chunks(&self) -> usize {
